@@ -13,6 +13,7 @@ from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers.polling import PollingObserver as Observer
 import hmac
 import hashlib
+from datetime import datetime, timezone
 #from watchdog.observers import Observer
 
 load_dotenv()
@@ -153,14 +154,22 @@ def ler_arquivo(evento):
 
 # Funções Auxiliares de escrita
 def escreve_ponteiro(relacao_pos_file):
-    # Grava num arquivo temporario no mesmo diretorio e troca com os.replace,
-    # que e atomico: nunca deixa o arquivo de indice pela metade.
-    with tempfile.NamedTemporaryFile('w', dir=diretorio_de_estado, delete=False) as f_temp:
-        json.dump(relacao_pos_file,f_temp)
-        f_temp.flush()
-        os.fsync(f_temp.fileno())
+    arquivo_temp = None
+    try:
+        # Grava num arquivo temporario no mesmo diretorio e troca com os.replace,
+        # que e atomico: nunca deixa o arquivo de indice pela metade.
+        with tempfile.NamedTemporaryFile('w', dir=diretorio_de_estado, delete=False) as f_temp:
+            arquivo_temp = f_temp
+            json.dump(relacao_pos_file,f_temp)
+            f_temp.flush()
+            os.fsync(f_temp.fileno())
 
-    os.replace(f_temp.name, arquivo_de_estado)
+        os.replace(f_temp.name, arquivo_de_estado)
+    except BaseException:
+        if os.path.exists(arquivo_temp.name):
+            os.remove(arquivo_temp.name)
+        print("Dependencias apagadas, devido erro de escrita ao arquivo de estado")
+        raise 
 
 
 def soma_mais_um(zera: bool):
@@ -266,10 +275,11 @@ def salvar_logs(apifile_path,api_SS):
 
 def envio_para_API(batch_de_logs):
     """Envia o log classificado para o centralizador."""
+    time_stamp = datetime.now(timezone.utc).isoformat()
     data = {"batch" : batch_de_logs}
-    payload_utf8, secret_key_utf8 =  json.dumps(data).encode("utf8"), (secret_key.encode("utf8"))
+    payload_utf8, secret_key_utf8 =  (json.dumps(data).encode("utf8") + time_stamp.encode("utf8")), (secret_key.encode("utf8"))
     assinatura = hmac.new(secret_key_utf8, payload_utf8, hashlib.sha256).hexdigest()
-    headers = {"Signature": assinatura}
+    headers = {"TimeStamp":time_stamp ,"Signature": assinatura}
 
     try:
         #response = requests.post(url, json=data, headers=headers, timeout=5)

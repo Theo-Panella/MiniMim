@@ -12,6 +12,7 @@ import hmac
 import time
 import portalocker
 import requests
+from datetime import datetime, timezone
 from dotenv import load_dotenv, set_key
 from rich.console import Console
 from rich.markup import escape
@@ -373,9 +374,10 @@ def envia_lotes_pendentes(apifile_path, api_SS):
     for lote in list(lotes_pendentes):
         try:
             batch = {"batch": lote}
-            payload_utf8, secret_key_utf8 = json.dumps(batch).encode("utf8"), (secret_key.encode("utf8"))
+            time_stamp = datetime.now(timezone.utc).isoformat()
+            payload_utf8, secret_key_utf8 = (json.dumps(batch).encode("utf8") + time_stamp.encode("utf8")), (secret_key.encode("utf8"))
             assinatura = hmac.new(secret_key_utf8, payload_utf8, hashlib.sha256).hexdigest()
-            headers = {"Signature": assinatura}
+            headers = {"TimeStamp":time_stamp ,"Signature": assinatura}
             response = requests.post(url, json=batch, headers=headers, timeout=5)
         except requests.exceptions.ConnectionError as erro:
             aviso(f"A API está tirando um cochilo 😴 error={escape(str(erro))}")
