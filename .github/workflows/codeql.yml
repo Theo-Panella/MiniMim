@@ -34,7 +34,7 @@ jobs:
       - name: Python setup
         uses: actions/setup-python@v5
         with:
-          version: latest
+          python-version: 3.14
       
       - name: Initialize CodeQL for python
         uses: github/codeql-action/init@v4

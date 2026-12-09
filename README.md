@@ -17,9 +17,9 @@
 
 <p align="center">
   <a href="https://github.com/Theo-Panella/MiniMim/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Theo-Panella/MiniMim/codeql.yml?branch=main&label=CodeQL"></a>
+  <a href="https://github.com/Theo-Panella/MiniMim/actions/workflows/test.yml"><img alt="Testes" src="https://img.shields.io/github/actions/workflow/status/Theo-Panella/MiniMim/test.yml?branch=main&label=testes"></a>
   <a href="LICENSE"><img alt="Licença" src="https://img.shields.io/github/license/Theo-Panella/MiniMim"></a>
   <a href="https://github.com/Theo-Panella/MiniMim/commits"><img alt="Último commit" src="https://img.shields.io/github/last-commit/Theo-Panella/MiniMim/dev?label=%C3%BAltimo%20commit"></a>
-  <img alt="Linguagem" src="https://img.shields.io/github/languages/top/Theo-Panella/MiniMim">
   <img alt="Docker" src="https://img.shields.io/badge/docker-ready-2496ED">
 </p>
 
@@ -251,4 +251,4 @@ Levantadas em revisão do código, em ordem de severidade.
 - [ ] Rotação: copytruncate e reuso de inode (fingerprint no índice)
 - [X] Validar a `API_KEY` na inicialização do `MiniMim.py`: sem ela, o primeiro envio quebra e o lote não é salvo para reenvio
 - [ ] Enviar para a API fora do lock, para não travar a thread do watchdog por até 5s
-- [ ] Adicionar base de codigo com pytest para pipeline de verificação no githubActions
+- [x] Adicionar base de codigo com pytest para pipeline de verificação no githubActions

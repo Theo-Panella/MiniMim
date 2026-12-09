@@ -1,0 +1,40 @@
+name: PyTest
+
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - '*.png'
+      - '**/*.log'
+      - 'Apache/*'
+      - 'Openssh/*'
+      - '.gitignore'
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  Test:
+      name: Pytest verification
+      runs-on: ubuntu-latest
+      steps:
+        - name: Code Check
+          uses: actions/checkout@v4
+
+        - name: Python setup
+          uses: actions/setup-python@v5
+          with:
+            python-version: 3.14
+
+        - name: Install dependencies
+          run: |
+            python -m pip install --upgrade pip
+            pip install pytest
+            if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+        - name: Run Pytest
+          run: |
+            pytest

@@ -34,7 +34,7 @@ def receber_log():
 
     print(f"Log recebido: {linha}")
 
-    return jsonify({"status": "ok", "recebido_em": momento})
+    return jsonify({"status": "ok", "recebido_em": momento}) 
 #====================================================================================
 
 
