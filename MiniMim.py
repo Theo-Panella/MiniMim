@@ -43,8 +43,8 @@ session                 = requests.Session()
 secret_key              = os.getenv("API_KEY")
 
 # Fecha o lote por tamanho; o que sobrar sai por tempo no --observe.
-TAMANHO_DO_LOTE = 100
-INTERVALO_DE_ENVIO = 5.0
+TAMANHO_DO_LOTE = 1000
+INTERVALO_DE_ENVIO = 1.0
 
 # Abre o arquivo de configuracao e compila os padroes para melhor desempenho.
 # Tem mais processamento na primeira rodagem por compilar todas as regras de uma vez.
@@ -90,7 +90,7 @@ def cria_observer():
     print("Observando...")
     try:
         while True:
-            time.sleep(2)
+            time.sleep(0.5)
             envia_sobrando()
     except KeyboardInterrupt:
         observer.stop()
