@@ -7,17 +7,16 @@ import random
 import tempfile
 
 import yaml
-import hashlib
-import hmac
 import time
 import portalocker
 import requests
-from datetime import datetime, timezone
 from dotenv import load_dotenv, set_key
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, MofNCompleteColumn, TextColumn, BarColumn, TimeRemainingColumn
+
+from cliente_logrelay import ClienteLogRelay, CredenciaisRecusadas
 
 load_dotenv()
 CAMINHO_ENV = ".env"
@@ -86,6 +85,24 @@ def pergunta(texto, padrao=None):
         if padrao is not None:
             return padrao
         aviso("Opa, essa aqui é obrigatória! 😅")
+
+
+def pergunta_senha(texto):
+    """Le uma senha sem mostrar o que e digitado."""
+    while True:
+        resposta = console.input(f"[bold cyan]?[/] {escape(texto)}: ", password=True)
+        if resposta:
+            return resposta
+        aviso("Opa, essa aqui é obrigatória! 😅")
+
+
+def pergunta_credenciais_api():
+    """Usuario e senha do LogRelay, trocados por um token JWT a cada sessao de envio."""
+    info("O LogRelay troca usuário e senha por um token (crie o usuário lá com:")
+    info("[bold]python -m app.usuarios criar <nome>[/])")
+    usuario = pergunta("Usuário do LogRelay", padrao=os.getenv("API_USER") or None)
+    senha = pergunta_senha("Senha do usuário")
+    return usuario, senha
 
 
 def confirma(texto, padrao=True):
@@ -261,6 +278,7 @@ def executa_tutorial():
     titulo("🌐 3/4 - Endereço da API")
     endereco_api = pergunta("Endereço da API - http://[Endereço]:8000", padrao="127.0.0.1")
     api_key      = pergunta("Secret key da API", padrao="M4st&r-k&yFoR-LogR&l4y")
+    api_usuario, api_senha = pergunta_credenciais_api()
 
 
     # ---- 4. resumo e gravacao ---------------------------------------------
@@ -308,6 +326,8 @@ def executa_tutorial():
     set_key(CAMINHO_ENV, "API_FILE_PATH", f"{diretorio_json}/")
     set_key(CAMINHO_ENV, "API_SS_FILE", f"API_SS.json")
     set_key(CAMINHO_ENV, "API_KEY", api_key)
+    set_key(CAMINHO_ENV, "API_USER", api_usuario)
+    set_key(CAMINHO_ENV, "API_PASSWORD", api_senha)
     sucesso(f"{escape(os.path.abspath(CAMINHO_ENV))} atualizado.")
 
     console.print()
@@ -365,7 +385,11 @@ def envia_lotes_pendentes(apifile_path, api_SS):
         aviso("Chave de API inexistente, configure e tente novamente. 🤷")
         return 
 
-    secret_key = os.getenv("API_KEY")
+    if not os.getenv("API_USER") or not os.getenv("API_PASSWORD"):
+        aviso("Usuário do LogRelay não configurado 🔑 Rode: [bold]minicli --apiconfigure[/]")
+        return
+
+    cliente = ClienteLogRelay(url, os.getenv("API_KEY"), os.getenv("API_USER"), os.getenv("API_PASSWORD"))
     enviados = 0
 
     # Itera sobre uma copia: cada lote enviado com sucesso sai de lotes_pendentes
@@ -373,12 +397,11 @@ def envia_lotes_pendentes(apifile_path, api_SS):
     # nao reenvia de novo o que ja foi despachado.
     for lote in list(lotes_pendentes):
         try:
-            batch = {"batch": lote}
-            time_stamp = datetime.now(timezone.utc).isoformat()
-            payload_utf8, secret_key_utf8 = (json.dumps(batch).encode("utf8") + time_stamp.encode("utf8")), (secret_key.encode("utf8"))
-            assinatura = hmac.new(secret_key_utf8, payload_utf8, hashlib.sha256).hexdigest()
-            headers = {"TimeStamp":time_stamp ,"Signature": assinatura}
-            response = requests.post(url, json=batch, headers=headers, timeout=5)
+            response = cliente.envia(lote)
+        except CredenciaisRecusadas:
+            aviso("O LogRelay recusou o usuário ou a senha 🔒 Rode: [bold]minicli --apiconfigure[/]")
+            # Sem token, os lotes seguintes tambem vao falhar.
+            break
         except requests.exceptions.ConnectionError as erro:
             aviso(f"A API está tirando um cochilo 😴 error={escape(str(erro))}")
             # Sem conexao com a API agora, os lotes seguintes tambem vao falhar.
@@ -429,6 +452,7 @@ def main():
     parser.add_argument('-o','--observe', action='store_true', help="Inicia a observacao continua dos diretorios de log")
     parser.add_argument('-c','--clean', action='store_true', help="Limpa o arquivo do ponteiro de leitura")
     parser.add_argument('-sta','--sendtoapi', action='store_true', help="Envia batchs salvas para API")
+    parser.add_argument('-ac','--apiconfigure', action='store_true', help="Configuração Interativa para o LogRelay")
 
     limpa_tela()
     args = parser.parse_args()
@@ -504,6 +528,21 @@ def main():
         apifile_path = os.getenv('API_FILE_PATH', 'Configuration_Files/')
         api_SS = os.getenv('API_SS_FILE', 'API_SS.json') # API Save State.json
         envia_lotes_pendentes(apifile_path, api_SS)
+        return
+
+    if args.apiconfigure:
+        if not os.path.exists(CAMINHO_ENV):
+            aviso("Não achei o .env 🔍 Rode primeiro: [bold]minicli --tutorial[/]")
+            return
+        try:
+            usuario, senha = pergunta_credenciais_api()
+        except (KeyboardInterrupt, EOFError):
+            console.print()
+            info("Cancelado. Nada foi gravado. 👋")
+            return
+        set_key(CAMINHO_ENV, "API_USER", usuario)
+        set_key(CAMINHO_ENV, "API_PASSWORD", senha)
+        sucesso(f"Usuário [bold]{escape(usuario)}[/] gravado em {escape(os.path.abspath(CAMINHO_ENV))} 🔑")
         return
 
     else:

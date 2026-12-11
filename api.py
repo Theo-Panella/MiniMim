@@ -39,6 +39,15 @@ def receber_log():
 
 
 #====================================================================================
+# Token falso: o MiniMim pede um token antes de enviar, como no LogRelay.
+# Aqui qualquer usuario e senha servem e o token nao e conferido.
+@app.post("/token")
+def emitir_token():
+    return jsonify({"access_token": "token-de-teste", "token_type": "bearer", "expires_in": 3600})
+#====================================================================================
+
+
+#====================================================================================
 # Healthcheck simples
 @app.get("/")
 def healthcheck():

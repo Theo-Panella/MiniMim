@@ -104,6 +104,8 @@ API_URL = http://127.0.0.1:8000
 API_FILE_PATH = Configuration_Files/
 API_SS_FILE = API_SS.json
 API_KEY = sua-chave-secreta
+API_USER = usuario-criado-no-LogRelay
+API_PASSWORD = senha-do-usuario
 ```
 
 | Variável | Para que serve |
@@ -115,10 +117,24 @@ API_KEY = sua-chave-secreta
 | `API_URL` | Endereço do centralizador ([LogRelay](https://github.com/Theo-Panella/LogRelay.git) ou o `api.py` de teste) |
 | `API_FILE_PATH` / `API_SS_FILE` | Onde ficam os lotes que falharam o envio, pendentes de reenvio |
 | `API_KEY` | Chave compartilhada com a API, usada para assinar cada lote |
+| `API_USER` / `API_PASSWORD` | Usuário e senha do LogRelay, trocados por um token JWT |
 
 #### Autenticação
 
-Cada lote enviado (na coleta e no reenvio com `-sta`) é assinado com HMAC-SHA256: o agente calcula a assinatura do corpo JSON usando a `API_KEY` e a envia no header `Signature`. A API recalcula a assinatura com a mesma chave e recusa o lote se não bater. Use em `API_KEY` a mesma chave configurada na API; a chave padrão do tutorial e do `.env.example` serve só para teste.
+Cada lote enviado (na coleta e no reenvio com `-sta`) leva dois comprovantes, como o [LogRelay](https://github.com/Theo-Panella/LogRelay.git) exige:
+
+- **Token JWT** no header `Authorization: Bearer`. O agente pede o token em `POST /token` com `API_USER` e `API_PASSWORD`, reaproveita o mesmo token entre os lotes e pede outro quando o LogRelay o recusa (vencido ou revogado).
+- **Assinatura HMAC-SHA256** do corpo JSON + `TimeStamp`, calculada com a `API_KEY` e enviada no header `Signature`. Use em `API_KEY` a mesma `SECRET_KEY` configurada no LogRelay; a chave padrão do tutorial e do `.env.example` serve só para teste.
+
+O usuário é criado no LogRelay (`python -m app.usuarios criar <nome>`). Para gravar ou trocar usuário e senha no `.env` sem refazer o tutorial:
+
+```bash
+python minicli.py -ac
+```
+
+Se o LogRelay recusar a senha, os lotes são salvos em `API_SS.json`; corrija com `-ac` e reenvie com `-sta`. A senha fica em texto puro no `.env`, então proteja esse arquivo.
+
+O código do envio fica em `cliente_logrelay.py`.
 
 ### 2. Suba a API
 
@@ -129,7 +145,7 @@ waitress-serve --host=127.0.0.1 --port=8000 api:app   # Windows
 gunicorn --bind 127.0.0.1:8000 api:app                # Linux
 ```
 
-> O `api.py` é só um receptor de teste: ignora o header `Signature` e apenas imprime o que recebe.
+> O `api.py` é só um receptor de teste: o `POST /token` entrega um token falso para qualquer usuário e senha, o header `Signature` e o token são ignorados, e ele apenas imprime o que recebe.
 
 ### 3. Colete
 
@@ -147,6 +163,7 @@ python minicli.py -o     # observação contínua (Ctrl+C encerra)
 | `minicli.py -o` | Observação contínua dos diretórios de log |
 | `minicli.py -c` | Limpa o ponteiro de leitura |
 | `minicli.py -sta` | Reenvia à API os lotes que falharam e ficaram salvos localmente |
+| `minicli.py -ac` | Grava no `.env` o usuário e a senha do LogRelay |
 
 Um clone novo não tem logs de amostra (`*.log` está no `.gitignore`). O `escreve_log_teste.py` cria `Log_paths/Openssh/OpenSSH_2k.log` e gera linhas continuamente nele, ótimo para ver o watchdog reagir (rode da raiz do projeto).
 
@@ -176,6 +193,8 @@ CONFIGURATION_FILE = /app/Configuration_Files/filter.yaml
 API_URL = http://api:8000          # troque pelo endereço do LogRelay
 API_FILE_PATH = /app/Configuration_Files/
 API_KEY = sua-chave-secreta        # a mesma chave configurada na API
+API_USER = usuario-criado-no-LogRelay
+API_PASSWORD = senha-do-usuario
 ```
 
 Antes de subir, **monte os logs no serviço `agent`**. No `compose.yml`, em `agent > volumes`, descomente a linha de exemplo e troque `[caminho_original]` pela pasta de logs do host:
@@ -230,6 +249,7 @@ Usei o [Claude Code](https://claude.com/claude-code) como par de programação e
 - [x] Fazer a tratativa de logs com API fora do ar
 - [x] Tratar rotação, com o arquivo renomeado ou recriado
 - [x] Implementar Autenticação de API
+- [x] Autenticar no LogRelay com token JWT (`POST /token`), renovando o token quando ele vence
 
 ### Correções pendentes
 

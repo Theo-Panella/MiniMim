@@ -11,16 +11,15 @@ import portalocker
 import tempfile
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers.polling import PollingObserver as Observer
-import hmac
-import hashlib
-from datetime import datetime, timezone
+from cliente_logrelay import ClienteLogRelay, CredenciaisRecusadas
 #from watchdog.observers import Observer
 
 load_dotenv()
 
 VARIAVEIS_DE_AMBIENTE = [os.getenv('CONFIGURATION_FILE'), os.getenv('LOG_PATH'),
                          os.getenv('STATE_DIR'), os.getenv('API_URL'), os.getenv('STATE_FILE'),
-                         os.getenv('API_KEY'), os.getenv('API_FILE_PATH')]
+                         os.getenv('API_KEY'), os.getenv('API_FILE_PATH'),
+                         os.getenv('API_USER'), os.getenv('API_PASSWORD')]
 
 # Checar variaveis de ambiente
 if not all(VARIAVEIS_DE_AMBIENTE):
@@ -40,7 +39,8 @@ batch_de_logs           = {}
 ultimo_envio            = time.monotonic()
 lock                    = threading.Lock()
 session                 = requests.Session()
-secret_key              = os.getenv("API_KEY")
+cliente                 = ClienteLogRelay(url, os.getenv("API_KEY"), os.getenv("API_USER"),
+                                          os.getenv("API_PASSWORD"), session=session)
 
 # Fecha o lote por tamanho; o que sobrar sai por tempo no --observe.
 TAMANHO_DO_LOTE = 1000
@@ -274,21 +274,18 @@ def salvar_logs(apifile_path,api_SS):
     print("rode [minicli -sta] para enviar para api quando estiver online")
 
 def envio_para_API(batch_de_logs):
-    """Envia o log classificado para o centralizador."""
-    time_stamp = datetime.now(timezone.utc).isoformat()
-    data = {"batch" : batch_de_logs}
-    payload_utf8, secret_key_utf8 =  (json.dumps(data).encode("utf8") + time_stamp.encode("utf8")), (secret_key.encode("utf8"))
-    assinatura = hmac.new(secret_key_utf8, payload_utf8, hashlib.sha256).hexdigest()
-    headers = {"TimeStamp":time_stamp ,"Signature": assinatura}
-
+    """Envia o log classificado para o centralizador (token JWT + HMAC, ver cliente_logrelay)."""
     try:
-        #response = requests.post(url, json=data, headers=headers, timeout=5)
-        response = session.post(url, json=data, headers=headers, timeout=5)
+        response = cliente.envia(batch_de_logs)
         if response.status_code == 200:
             return True
         else:
             print(f"Falha ao enviar, Status code: {response.status_code}")
             salvar_logs(apifile_path,api_SS)
+
+    except CredenciaisRecusadas:
+        print("O LogRelay recusou API_USER/API_PASSWORD, rode minicli -ac")
+        salvar_logs(apifile_path,api_SS)
 
     except requests.exceptions.ConnectionError as error:
         print(f"API fora do ar, error={error}")

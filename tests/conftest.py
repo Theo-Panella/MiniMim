@@ -37,6 +37,8 @@ os.environ.update({
     "STATE_FILE": str(_BASE / "state" / "filestate.json"),
     "API_URL": "http://api.invalida.test/logs",
     "API_KEY": "chave-de-teste",
+    "API_USER": "agente",
+    "API_PASSWORD": "senha-de-teste",
     "API_FILE_PATH": str(_BASE / "state") + os.sep,
     "API_SS_FILE": "API_SS.json",
 })
@@ -55,4 +57,5 @@ def mm(tmp_path, monkeypatch):
     monkeypatch.setattr(MiniMim, "relacao_pos_file", {})
     monkeypatch.setattr(MiniMim, "batch_de_logs", {})
     monkeypatch.setattr(MiniMim, "qtd", 0)
+    monkeypatch.setattr(MiniMim.cliente, "token", None)
     return MiniMim

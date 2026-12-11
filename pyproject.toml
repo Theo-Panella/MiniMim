@@ -18,4 +18,4 @@ dependencies = [
 minicli = "minicli:main"
 
 [tool.setuptools]
-py-modules = ["minicli", "MiniMim"]
+py-modules = ["minicli", "MiniMim", "cliente_logrelay"]
