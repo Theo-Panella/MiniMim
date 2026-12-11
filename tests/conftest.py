@@ -55,6 +55,8 @@ def mm(tmp_path, monkeypatch):
     monkeypatch.setattr(MiniMim, "arquivo_de_estado", str(estado / "filestate.json"))
     monkeypatch.setattr(MiniMim, "apifile_path", str(estado) + os.sep)
     monkeypatch.setattr(MiniMim, "relacao_pos_file", {})
+    monkeypatch.setattr(MiniMim, "ponteiro_confirmado", {})
+    monkeypatch.setattr(MiniMim, "posicoes_do_lote", {})
     monkeypatch.setattr(MiniMim, "batch_de_logs", {})
     monkeypatch.setattr(MiniMim, "qtd", 0)
     monkeypatch.setattr(MiniMim.cliente, "token", None)

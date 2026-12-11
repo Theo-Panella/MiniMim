@@ -62,6 +62,11 @@ except Exception as e:
     print(f"Arquivo de estado corrompido, reiniciando o indice do zero. Error={e}")
     relacao_pos_file = {}
 
+# relacao_pos_file diz ate onde o arquivo foi LIDO; so o ponteiro confirmado vai
+# para o disco, e ele cobre apenas linhas entregues a API ou salvas para reenvio.
+ponteiro_confirmado = dict(relacao_pos_file)
+posicoes_do_lote = {}  # inode -> fim da ultima linha processada e ainda nao confirmada
+
 regras = {
     servico: sorted(
         [
@@ -139,15 +144,19 @@ def ler_arquivo(evento):
                 return
 
             completo = conteudo[:ultima_quebra + 1]
-            novas_linhas = completo.decode("utf-8",errors="replace").splitlines()
 
-            # Reposiciona exatamente no fim da ultima linha completa.
-            # seek() em modo texto so aceita posicoes vindas de tell(),
-            # entao relemos so o trecho completo para obter uma posicao valida.
+            # Guarda a posicao em bytes onde cada linha termina: e ate ali que o
+            # ponteiro pode avancar quando o lote que a contem for entregue.
+            novas_linhas, fins, fim = [], [], pos_inicial
+            for linha_bruta in completo.splitlines(keepends=True):
+                fim += len(linha_bruta)
+                novas_linhas.append(linha_bruta.decode("utf-8", errors="replace"))
+                fins.append(fim)
+
             with lock:
                 relacao_pos_file[inode_number] = pos_inicial + len(completo)
             servico_do_evento = os.path.basename(os.path.dirname(evento))
-            pre_filtro(novas_linhas, regras, servico_do_evento)
+            pre_filtro(novas_linhas, regras, servico_do_evento, inode_number, fins)
 
     except Exception:
         log_from_logging.exception("falha no pre_filtro, servico=%s", os.path.basename(os.path.dirname(evento)))
@@ -199,7 +208,12 @@ def despacha_lote():
             envio_para_API(batch_de_logs)
             clear_batch()
             soma_mais_um(True)
-            escreve_ponteiro(relacao_pos_file)
+
+        # So chega aqui se o lote foi entregue ou salvo (uma falha levanta antes).
+        if posicoes_do_lote:
+            ponteiro_confirmado.update(posicoes_do_lote)
+            escreve_ponteiro(ponteiro_confirmado)
+            posicoes_do_lote.clear()
 
     except Exception as e:
         print(f"Depacha_lote, Error={e}")
@@ -207,7 +221,7 @@ def despacha_lote():
 def envia_sobrando():
     """ Despacha o lote incompleto quando o intervalo vence; chamado pelo observer """
     with lock:
-        if qtd and time.monotonic() - ultimo_envio >= INTERVALO_DE_ENVIO:
+        if (qtd or posicoes_do_lote) and time.monotonic() - ultimo_envio >= INTERVALO_DE_ENVIO:
             despacha_lote()
 
 def finaliza_envio():
@@ -215,7 +229,7 @@ def finaliza_envio():
     with lock:
         despacha_lote()
 
-def pre_filtro(ultimas_linhas, regras, servico_do_evento):
+def pre_filtro(ultimas_linhas, regras, servico_do_evento, inode=None, fins=None):
     """Classifica cada linha nova lida do log; o primeiro match (mais especifico) vence."""
     try:
         with lock:
@@ -224,15 +238,18 @@ def pre_filtro(ultimas_linhas, regras, servico_do_evento):
                 return
 
             if len(ultimas_linhas) >= 1:
-                for cada_linha in ultimas_linhas:
+                for indice, cada_linha in enumerate(ultimas_linhas):
                     linha = cada_linha.strip()
                     for regra in regras_do_servico:
                         if regra["padrao"].search(linha):
                             update_batch(linha, servico_do_evento, regra["id"])
                             soma_mais_um(False)
-                            if qtd >= TAMANHO_DO_LOTE:
-                                despacha_lote()
                             break
+                    # Linha processada, com ou sem match: entra na proxima confirmacao.
+                    if inode is not None:
+                        posicoes_do_lote[inode] = fins[indice]
+                    if qtd >= TAMANHO_DO_LOTE:
+                        despacha_lote()
 
     except Exception:
         log_from_logging.exception("falha no pre_filtro, servico=%s", servico_do_evento)

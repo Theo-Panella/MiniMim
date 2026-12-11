@@ -265,7 +265,7 @@ Levantadas em revisão do código, em ordem de severidade.
 **Altas**
 
 - [X] Não persistir a posição de leitura quando o `pre_filtro` levanta exceção
-- [ ] Não avançar o ponteiro de um serviço que ainda não tem regras no `filter.yaml`
+- [x] Não avançar o ponteiro de um serviço que ainda não tem regras no `filter.yaml`
 - [X] Tratar arquivos tmp de filestate que sobram ao interromper `minicli -l`
 - [X] Respeitar o lote de 100 no `--observe`, sem despachar a cada evento multilinha
 - [ ] Rotação: copytruncate e reuso de inode (fingerprint no índice)

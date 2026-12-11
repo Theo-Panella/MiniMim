@@ -235,3 +235,52 @@ def test_envia_sobrando_respeita_o_intervalo(mm, monkeypatch):
     monkeypatch.setattr(mm, "ultimo_envio", mm.time.monotonic() - 10)
     mm.envia_sobrando()
     assert enviados == [1] and mm.qtd == 0
+
+# --- ponteiro confirmado ---------------------------------------------------
+
+def _log(tmp_path, conteudo, servico="apache"):
+    pasta = tmp_path / servico
+    pasta.mkdir()
+    log = pasta / "access.log"
+    log.write_bytes(conteudo)
+    return log
+
+
+def _ponteiro_em_disco(mm):
+    if not os.path.exists(mm.arquivo_de_estado):
+        return None
+    with open(mm.arquivo_de_estado) as f:
+        return list(json.load(f).values())
+
+
+def test_ponteiro_so_cobre_as_linhas_ja_enviadas(mm, tmp_path, monkeypatch):
+    gravados = []
+    monkeypatch.setattr(mm, "TAMANHO_DO_LOTE", 2)
+    monkeypatch.setattr(mm, "envio_para_API", lambda b: gravados.append(_ponteiro_em_disco(mm)))
+    log = _log(tmp_path, b"GET /a\nPOST /x\nGET /b\nGET /c\r\nGET /d\nGET /e\n")
+
+    mm.popula_indice(str(log))
+
+    fim_b = len(b"GET /a\nPOST /x\nGET /b\n")
+    fim_d = fim_b + len(b"GET /c\r\nGET /d\n")
+    assert gravados == [None, [fim_b]]
+    assert _ponteiro_em_disco(mm) == [fim_d]  # GET /e ainda esta no lote
+
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) == [os.path.getsize(log)]
+
+
+def test_ponteiro_nao_avanca_se_o_lote_nao_for_salvo(mm, tmp_path, monkeypatch):
+    def falha(b):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(mm, "envio_para_API", falha)
+    mm.popula_indice(str(_log(tmp_path, b"GET /a\n")))
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) is None and mm.qtd == 1
+
+
+def test_ponteiro_ignora_servico_sem_regras(mm, tmp_path):
+    mm.popula_indice(str(_log(tmp_path, b"GET /a\n", servico="nginx")))
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) is None
