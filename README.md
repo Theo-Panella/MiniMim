@@ -9,7 +9,7 @@
   Um agente leve que lê, filtra e só envia o que importa.
 </p>
 
-<h3 align="center">⚡ ~38.000 logs/s em 0,62 s</h3>
+<h3 align="center">⚡ ~43.600 logs/s · 45.384 logs entregues em 1,04 s</h3>
 
 <p align="center">
   <sub>Carga inicial com lotes de 1000, do agente até o RabbitMQ. <a href="#desempenho">Como foi medido</a></sub>
@@ -252,12 +252,12 @@ docker compose exec agent minicli -c     # limpa o ponteiro de leitura
 
 ## Desempenho
 
-Carga inicial com lotes de 1000: 23.452 logs Apache (aceitos de ~78 mil linhas, em 40 arquivos), enviados em 24 lotes. Mediana de cinco rodadas, com autenticação por token JWT e assinatura HMAC.
+Carga inicial com lotes de 1000: 45.384 logs Apache (aceitos de ~78 mil linhas, em 40 arquivos, por 5 regras com extração de campos), enviados em 46 lotes. Mediana de cinco rodadas, com autenticação por token JWT e assinatura HMAC.
 
 | Medida | Resultado |
 |---|---|
-| Throughput | **~38.000 logs/s** |
-| Tempo total, do início da leitura ao último log no RabbitMQ | **0,62 s** (faixa: 0,45 a 1,51 s) |
+| Throughput | **~43.600 logs/s** |
+| Tempo total, do início da leitura ao último log no RabbitMQ | **1,04 s** (faixa: 1,01 a 1,52 s) |
 
 Medido com MiniMim, [LogRelay](https://github.com/Theo-Panella/LogRelay.git) e RabbitMQ 4.4.1 em containers próprios para o teste, no mesmo Docker (Python 3.14, host com i5-13500), com o índice de leitura no volume `Configuration_Files/`. Um script chamou as mesmas funções da carga inicial (`minicli -l`), e um consumidor temporário no RabbitMQ registrou a chegada dos logs. Os números não incluem a inicialização do processo.
 
