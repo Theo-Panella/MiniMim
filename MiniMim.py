@@ -73,6 +73,7 @@ regras = {
             {
                 "id": id_padrao,
                 "padrao": re.compile(regra["padrao"]),
+                "extracao": re.compile(regra["extracao"]) if "extracao" in regra else None,
                 "especificidade": regra.get("especificidade", 0),
             }
             for id_padrao, regra in padroes.items()
@@ -189,10 +190,10 @@ def soma_mais_um(zera: bool):
     else:
         qtd+=1
 
-def update_batch(ultimas_linhas, servico_do_evento, regra):
+def update_batch(ultimas_linhas, servico_do_evento, regra, campos):
     """ Adiciona as informações a batch de logs """
     global batch_de_logs
-    batch_de_logs.update({qtd: [ultimas_linhas, servico_do_evento, regra]})
+    batch_de_logs.update({qtd: [ultimas_linhas, servico_do_evento, regra, campos]})
 
 def clear_batch():
     """ Limpa a batch de logs a nivel global """
@@ -242,7 +243,14 @@ def pre_filtro(ultimas_linhas, regras, servico_do_evento, inode=None, fins=None)
                     linha = cada_linha.strip()
                     for regra in regras_do_servico:
                         if regra["padrao"].search(linha):
-                            update_batch(linha, servico_do_evento, regra["id"])
+                            campos = {}
+                            if regra["extracao"]:
+                                m = regra["extracao"].match(linha)
+                                if m:
+                                    campos = m.groupdict()
+                                else:
+                                    log_from_logging.warning("regra %s filtrou mas nao extraiu: %s", regra["id"], linha)
+                            update_batch(linha, servico_do_evento, regra["id"], campos)
                             soma_mais_um(False)
                             break
                     # Linha processada, com ou sem match: entra na proxima confirmacao.

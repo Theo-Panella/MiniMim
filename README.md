@@ -52,10 +52,38 @@ O MiniMim inverte a lógica. Ele roda **no próprio endpoint**, acompanha seus a
 
 1. Na inicialização, o `.env` é carregado e validado, o `filter.yaml` é lido e o índice de posições (`STATE_FILE`) é restaurado. As regras de cada serviço são compiladas e ordenadas por `especificidade` (maior primeiro).
 2. O [watchdog](https://pypi.org/project/watchdog/) observa cada diretório de `LOG_PATH`. A cada modificação, o agente lê só as linhas novas e grava a posição do último `seek`, de forma atômica, então a leitura continua de onde parou.
-3. Cada linha nova é comparada com as regras do serviço deduzido do nome da pasta. O primeiro match, o mais específico, vence.
+3. Cada linha nova é comparada com as regras do serviço deduzido do nome da pasta. O primeiro match, o mais específico, vence. Se a regra tiver `extracao`, os campos da linha são extraídos nesse momento (veja [Regras](#regras)).
 4. As linhas que casam são enviadas à API em lotes de 100 (com despacho do que sobrar na observação contínua). O ponteiro de leitura só avança depois que a API confirma o recebimento.
 
 > O nome de cada pasta de log precisa bater com a seção do `filter.yaml` (ex.: `Apache/` ↔ `Apache:`). É assim que o agente escolhe as regras certas para cada arquivo.
+
+### Regras
+
+Cada regra do `filter.yaml` tem um nome único e três campos:
+
+| Campo | Para que serve |
+|---|---|
+| `padrao` | Regex que decide se a linha é enviada. Escreva **sem grupos de captura** |
+| `extracao` | Opcional. Regex com grupos nomeados `(?P<nome>...)`, que só roda nas linhas que passaram no `padrao` |
+| `especificidade` | Ordem de teste: quanto maior, mais cedo a regra é testada |
+
+```yaml
+Apache:
+  forbidden:
+    padrao: '^\[[^\]]+\] \[error\] \[client [^\]]+\] Directory index forbidden by rule: \S'
+    extracao: '^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] \[client (?P<ip>[^\]]+)\] Directory index forbidden by rule: (?P<path>\S+)'
+    especificidade: 3
+  erro-generico:
+    padrao: '^\[[^\]]+\] \[error\] \S'
+    extracao: '^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] (?P<msg>.+)'
+    especificidade: 1
+```
+
+Cada log do lote vai como `[linha, serviço, regra, campos]`. Em `campos` fica o dicionário dos grupos nomeados (ex.: `{"ts": ..., "level": "error", "ip": ..., "path": ...}`). Ele fica vazio quando a regra não tem `extracao`. Se a linha passar no `padrao` mas não casar com a `extracao`, ela é enviada com `campos` vazio e o agente registra um aviso no log.
+
+Separar filtro e extração deixa a filtragem barata: a maioria das linhas é descartada pelo `padrao`, e só as aceitas pagam o custo dos grupos. Para manter o `padrao` rápido, evite `.*` e use classes específicas (`[^\]]+`, `\S`, `\d+`). Também escape `.`, `(` e `)` quando forem literais.
+
+O tutorial (`minicli -t`) cria só `padrao` e `especificidade`. A `extracao` é adicionada direto no `filter.yaml`.
 
 ---
 

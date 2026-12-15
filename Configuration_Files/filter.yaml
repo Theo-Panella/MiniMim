@@ -1,11 +1,28 @@
 # Arquivo de Configuração - Usuario decide qual serviço devem ser filtrados, e inserir os tipos de logs que devem ser filtrados
 # Melhora consideravel em customização de filtragem inicial para cada caso
 # A pré filtragem deve ser sempre do mais especifico para o mais genérico
+# Desempenho: evite '.*' e grupos de captura '(...)'; use classes especificas ([^\]]+, \S, \d+) e escape '.', '(' e ')' literais.
+# 'padrao' (sem grupos) filtra; 'extracao' (opcional, com grupos nomeados (?P<nome>...)) so roda nas linhas que passaram no filtro.
 
 Apache:
   teste-1:
-    padrao: '^\[.*\] \[error\] \[client .*\] Directory index forbidden by rule: .'
+    padrao: '^\[[^\]]+\] \[error\] \[client [^\]]+\] Directory index forbidden by
+      rule: \S'
+    extracao: '^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] \[client (?P<ip>[^\]]+)\]
+      Directory index forbidden by rule: (?P<path>\S+)'
     especificidade: 3
   teste-2:
-    padrao: ^\[.*\] \[notice\] workerEnv.init().
+    padrao: ^\[[^\]]+\] \[notice\] workerEnv\.init\(\) \S
+    extracao: ^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] workerEnv\.init\(\) (?P<status>\S+)
+      (?P<path>\S+)
+    especificidade: 3
+  teste-3:
+    padrao: ^\[[^\]]+\] \[error\] mod_jk child workerEnv in error state \d
+    extracao: ^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] mod_jk child workerEnv in
+      error state (?P<state>\d+)
+    especificidade: 3
+  teste-4:
+    padrao: ^\[[^\]]+\] \[error\] jk2_init\(\) Can't find child \d+ in scoreboard
+    extracao: ^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] jk2_init\(\) Can't find child
+      (?P<pid>\d+) in scoreboard
     especificidade: 3
