@@ -43,17 +43,17 @@ O MiniMim inverte a lógica. Ele roda **no próprio endpoint**, acompanha seus a
 ## Como funciona
 
 ```
- arquivos de log ──► watchdog ──► pré-filtro (regex) ──► lote de 100 ──► API central
-   (por serviço)    linhas novas   regra mais específica   POST /        (LogRelay)
+ arquivos de log ──► watchdog ──► pré-filtro (regex) ──► lote de 1000 ──► API central
+   (por serviço)    linhas novas   regra mais específica   POST /         (LogRelay)
                                    vence                       │
                                                                └─ falhou? salva em API_SS.json
                                                                   e reenvia com `minicli -sta`
 ```
 
 1. Na inicialização, o `.env` é carregado e validado, o `filter.yaml` é lido e o índice de posições (`STATE_FILE`) é restaurado. As regras de cada serviço são compiladas e ordenadas por `especificidade` (maior primeiro).
-2. O [watchdog](https://pypi.org/project/watchdog/) observa cada diretório de `LOG_PATH`. A cada modificação, o agente lê só as linhas novas e grava a posição do último `seek`, de forma atômica, então a leitura continua de onde parou.
+2. O [watchdog](https://pypi.org/project/watchdog/) observa cada diretório de `LOG_PATH`. A cada modificação, o agente lê só as linhas novas, a partir da última posição lida.
 3. Cada linha nova é comparada com as regras do serviço deduzido do nome da pasta. O primeiro match, o mais específico, vence. Se a regra tiver `extracao`, os campos da linha são extraídos nesse momento (veja [Regras](#regras)).
-4. As linhas que casam são enviadas à API em lotes de 100 (com despacho do que sobrar na observação contínua). O ponteiro de leitura só avança depois que a API confirma o recebimento.
+4. As linhas que casam são enviadas à API em lotes de 1000 (com despacho do que sobrar na observação contínua). O ponteiro de leitura só é gravado, de forma atômica, depois que o lote é entregue à API ou salvo em `API_SS.json` para reenvio. Se o processo cair no meio de um arquivo, as linhas ainda não confirmadas são lidas de novo na próxima execução.
 
 > O nome de cada pasta de log precisa bater com a seção do `filter.yaml` (ex.: `Apache/` ↔ `Apache:`). É assim que o agente escolhe as regras certas para cada arquivo.
 
@@ -93,11 +93,13 @@ O tutorial (`minicli -t`) cria só `padrao` e `especificidade`. A `extracao` é 
 MiniMim/
 ├── minicli.py                 # CLI: tutorial, carga inicial e observação
 ├── MiniMim.py                 # agente principal: watchdog + pré-filtro
+├── cliente_logrelay.py        # envio ao LogRelay: token JWT + assinatura HMAC
 ├── api.py                     # API de teste (Flask), recebe os POSTs do agente
 ├── Configuration_Files/
 │   ├── filter.yaml            # regras de filtragem, uma seção por serviço
 │   └── filestate.json         # índice de leitura por arquivo
 ├── Log_paths/                 # logs de amostra, uma pasta por serviço (não versionado)
+├── tests/                     # testes com pytest (rodam no GitHub Actions)
 ├── escreve_log_teste.py       # gera linhas de log continuamente, para teste
 ├── compose.yml / dockerfile   # execução em containers
 ├── .env.example               # modelo de configuração
@@ -194,6 +196,8 @@ python minicli.py -o     # observação contínua (Ctrl+C encerra)
 | `minicli.py -ac` | Grava no `.env` o usuário e a senha do LogRelay |
 
 Um clone novo não tem logs de amostra (`*.log` está no `.gitignore`). O `escreve_log_teste.py` cria `Log_paths/Openssh/OpenSSH_2k.log` e gera linhas continuamente nele, ótimo para ver o watchdog reagir (rode da raiz do projeto).
+
+Para rodar os testes: `pip install -r requirements-dev.txt` e `pytest`, da raiz do projeto.
 
 ---
 
