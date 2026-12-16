@@ -7,8 +7,43 @@ import requests
 
 
 class RespostaFalsa:
-    def __init__(self, status_code=200):
+    def __init__(self, status_code=200, corpo=None, headers=None):
         self.status_code = status_code
+        self.headers = headers or {}
+        self._corpo = corpo or {}
+
+    def json(self):
+        return self._corpo
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"status {self.status_code}")
+
+
+TOKEN_RECUSADO = RespostaFalsa(401, {"detail": "Token inválido ou expirado"}, {"WWW-Authenticate": "Bearer"})
+
+
+class LogRelayFalso:
+    """Substitui session.post: responde /token com tokens numerados e o envio com `respostas`."""
+
+    def __init__(self, *respostas, token_status=200):
+        self.respostas = list(respostas)
+        self.token_status = token_status
+        self.chamadas = []
+        self.tokens_emitidos = 0
+
+    def __call__(self, url, **kwargs):
+        self.chamadas.append((url, kwargs))
+        if url.endswith("/token"):
+            if self.token_status != 200:
+                return RespostaFalsa(self.token_status)
+            self.tokens_emitidos += 1
+            return RespostaFalsa(200, {"access_token": f"token-{self.tokens_emitidos}"})
+        return self.respostas.pop(0) if self.respostas else RespostaFalsa(200)
+
+    @property
+    def envios(self):
+        return [kw for url, kw in self.chamadas if not url.endswith("/token")]
 
 
 # --- classificacao (pre_filtro) -------------------------------------------
@@ -92,21 +127,65 @@ def test_salvar_logs_nao_duplica_a_mesma_batch(mm):
 
 # --- envio e assinatura ----------------------------------------------------
 
-def test_envio_assina_payload_com_timestamp(mm, monkeypatch):
-    capturado = {}
-
-    def post(url, json, headers, timeout):
-        capturado.update(url=url, json=json, headers=headers)
-        return RespostaFalsa(200)
-
-    monkeypatch.setattr(mm.session, "post", post)
+def test_envio_pede_token_e_assina_os_bytes_enviados(mm, monkeypatch):
+    api = LogRelayFalso()
+    monkeypatch.setattr(mm.session, "post", api)
     lote = {1: ["GET /a", "apache", "qualquer_get"]}
+
     assert mm.envio_para_API(lote) is True
 
-    ts = capturado["headers"]["TimeStamp"]
-    corpo = json.dumps({"batch": lote}).encode() + ts.encode()
-    esperado = hmac.new(b"chave-de-teste", corpo, hashlib.sha256).hexdigest()
-    assert capturado["headers"]["Signature"] == esperado
+    url_token, kw_token = api.chamadas[0]
+    assert url_token == "http://api.invalida.test/logs/token"
+    assert kw_token["auth"] == ("agente", "senha-de-teste")
+
+    envio = api.envios[0]
+    headers = envio["headers"]
+    assert headers["Authorization"] == "Bearer token-1"
+    assert envio["data"] == json.dumps({"batch": lote}).encode()
+    esperado = hmac.new(b"chave-de-teste", envio["data"] + headers["TimeStamp"].encode(), hashlib.sha256).hexdigest()
+    assert headers["Signature"] == esperado
+
+
+def test_envio_reaproveita_o_token(mm, monkeypatch):
+    api = LogRelayFalso()
+    monkeypatch.setattr(mm.session, "post", api)
+
+    mm.envio_para_API({1: ["GET /a", "apache", "qualquer_get"]})
+    mm.envio_para_API({1: ["GET /b", "apache", "qualquer_get"]})
+
+    assert api.tokens_emitidos == 1
+    assert [e["headers"]["Authorization"] for e in api.envios] == ["Bearer token-1"] * 2
+
+
+def test_envio_renova_token_recusado_e_reenvia(mm, monkeypatch):
+    api = LogRelayFalso(TOKEN_RECUSADO, RespostaFalsa(200))
+    monkeypatch.setattr(mm.session, "post", api)
+
+    assert mm.envio_para_API({1: ["GET /a", "apache", "qualquer_get"]}) is True
+    assert [e["headers"]["Authorization"] for e in api.envios] == ["Bearer token-1", "Bearer token-2"]
+    assert not os.path.exists(mm.apifile_path + mm.api_SS)
+
+
+def test_envio_nao_renova_token_em_erro_de_hmac(mm, monkeypatch):
+    api = LogRelayFalso(RespostaFalsa(401, {"detail": "Assinatura HMAC inválida"}))
+    monkeypatch.setattr(mm.session, "post", api)
+    mm.batch_de_logs.update({1: ["GET /a", "apache", "qualquer_get"]})
+
+    mm.envio_para_API(mm.batch_de_logs)
+
+    assert api.tokens_emitidos == 1 and len(api.envios) == 1
+    assert os.path.exists(mm.apifile_path + mm.api_SS)
+
+
+def test_envio_salva_lote_quando_senha_e_recusada(mm, monkeypatch):
+    api = LogRelayFalso(token_status=401)
+    monkeypatch.setattr(mm.session, "post", api)
+    mm.batch_de_logs.update({1: ["GET /a", "apache", "qualquer_get"]})
+
+    mm.envio_para_API(mm.batch_de_logs)
+
+    assert api.envios == []
+    assert os.path.exists(mm.apifile_path + mm.api_SS)
 
 
 def test_envio_salva_lote_quando_api_cai(mm, monkeypatch):
@@ -120,10 +199,27 @@ def test_envio_salva_lote_quando_api_cai(mm, monkeypatch):
 
 
 def test_envio_salva_lote_quando_api_responde_erro(mm, monkeypatch):
-    monkeypatch.setattr(mm.session, "post", lambda *a, **k: RespostaFalsa(500))
+    monkeypatch.setattr(mm.session, "post", LogRelayFalso(RespostaFalsa(500)))
     mm.batch_de_logs.update({1: ["GET /a", "apache", "qualquer_get"]})
     mm.envio_para_API(mm.batch_de_logs)
     assert os.path.exists(mm.apifile_path + mm.api_SS)
+
+
+def test_reenvio_de_pendentes_usa_token(mm, monkeypatch):
+    import minicli
+
+    pendentes = [{"1": ["GET /a", "apache", "qualquer_get"]}, {"1": ["GET /b", "apache", "qualquer_get"]}]
+    with open(mm.apifile_path + mm.api_SS, "w") as f:
+        json.dump(pendentes, f)
+    api = LogRelayFalso()
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, **kw: api(url, **kw))
+
+    minicli.envia_lotes_pendentes(mm.apifile_path, mm.api_SS)
+
+    assert api.tokens_emitidos == 1
+    assert [json.loads(e["data"])["batch"] for e in api.envios] == pendentes
+    with open(mm.apifile_path + mm.api_SS) as f:
+        assert json.load(f) == []
 
 
 # --- despacho --------------------------------------------------------------
@@ -139,3 +235,52 @@ def test_envia_sobrando_respeita_o_intervalo(mm, monkeypatch):
     monkeypatch.setattr(mm, "ultimo_envio", mm.time.monotonic() - 10)
     mm.envia_sobrando()
     assert enviados == [1] and mm.qtd == 0
+
+# --- ponteiro confirmado ---------------------------------------------------
+
+def _log(tmp_path, conteudo, servico="apache"):
+    pasta = tmp_path / servico
+    pasta.mkdir()
+    log = pasta / "access.log"
+    log.write_bytes(conteudo)
+    return log
+
+
+def _ponteiro_em_disco(mm):
+    if not os.path.exists(mm.arquivo_de_estado):
+        return None
+    with open(mm.arquivo_de_estado) as f:
+        return list(json.load(f).values())
+
+
+def test_ponteiro_so_cobre_as_linhas_ja_enviadas(mm, tmp_path, monkeypatch):
+    gravados = []
+    monkeypatch.setattr(mm, "TAMANHO_DO_LOTE", 2)
+    monkeypatch.setattr(mm, "envio_para_API", lambda b: gravados.append(_ponteiro_em_disco(mm)))
+    log = _log(tmp_path, b"GET /a\nPOST /x\nGET /b\nGET /c\r\nGET /d\nGET /e\n")
+
+    mm.popula_indice(str(log))
+
+    fim_b = len(b"GET /a\nPOST /x\nGET /b\n")
+    fim_d = fim_b + len(b"GET /c\r\nGET /d\n")
+    assert gravados == [None, [fim_b]]
+    assert _ponteiro_em_disco(mm) == [fim_d]  # GET /e ainda esta no lote
+
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) == [os.path.getsize(log)]
+
+
+def test_ponteiro_nao_avanca_se_o_lote_nao_for_salvo(mm, tmp_path, monkeypatch):
+    def falha(b):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(mm, "envio_para_API", falha)
+    mm.popula_indice(str(_log(tmp_path, b"GET /a\n")))
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) is None and mm.qtd == 1
+
+
+def test_ponteiro_ignora_servico_sem_regras(mm, tmp_path):
+    mm.popula_indice(str(_log(tmp_path, b"GET /a\n", servico="nginx")))
+    mm.finaliza_envio()
+    assert _ponteiro_em_disco(mm) is None

@@ -11,16 +11,15 @@ import portalocker
 import tempfile
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers.polling import PollingObserver as Observer
-import hmac
-import hashlib
-from datetime import datetime, timezone
+from cliente_logrelay import ClienteLogRelay, CredenciaisRecusadas
 #from watchdog.observers import Observer
 
 load_dotenv()
 
 VARIAVEIS_DE_AMBIENTE = [os.getenv('CONFIGURATION_FILE'), os.getenv('LOG_PATH'),
                          os.getenv('STATE_DIR'), os.getenv('API_URL'), os.getenv('STATE_FILE'),
-                         os.getenv('API_KEY'), os.getenv('API_FILE_PATH')]
+                         os.getenv('API_KEY'), os.getenv('API_FILE_PATH'),
+                         os.getenv('API_USER'), os.getenv('API_PASSWORD')]
 
 # Checar variaveis de ambiente
 if not all(VARIAVEIS_DE_AMBIENTE):
@@ -40,7 +39,8 @@ batch_de_logs           = {}
 ultimo_envio            = time.monotonic()
 lock                    = threading.Lock()
 session                 = requests.Session()
-secret_key              = os.getenv("API_KEY")
+cliente                 = ClienteLogRelay(url, os.getenv("API_KEY"), os.getenv("API_USER"),
+                                          os.getenv("API_PASSWORD"), session=session)
 
 # Fecha o lote por tamanho; o que sobrar sai por tempo no --observe.
 TAMANHO_DO_LOTE = 1000
@@ -62,12 +62,18 @@ except Exception as e:
     print(f"Arquivo de estado corrompido, reiniciando o indice do zero. Error={e}")
     relacao_pos_file = {}
 
+# relacao_pos_file diz ate onde o arquivo foi LIDO; so o ponteiro confirmado vai
+# para o disco, e ele cobre apenas linhas entregues a API ou salvas para reenvio.
+ponteiro_confirmado = dict(relacao_pos_file)
+posicoes_do_lote = {}  # inode -> fim da ultima linha processada e ainda nao confirmada
+
 regras = {
     servico: sorted(
         [
             {
                 "id": id_padrao,
                 "padrao": re.compile(regra["padrao"]),
+                "extracao": re.compile(regra["extracao"]) if "extracao" in regra else None,
                 "especificidade": regra.get("especificidade", 0),
             }
             for id_padrao, regra in padroes.items()
@@ -139,15 +145,19 @@ def ler_arquivo(evento):
                 return
 
             completo = conteudo[:ultima_quebra + 1]
-            novas_linhas = completo.decode("utf-8",errors="replace").splitlines()
 
-            # Reposiciona exatamente no fim da ultima linha completa.
-            # seek() em modo texto so aceita posicoes vindas de tell(),
-            # entao relemos so o trecho completo para obter uma posicao valida.
+            # Guarda a posicao em bytes onde cada linha termina: e ate ali que o
+            # ponteiro pode avancar quando o lote que a contem for entregue.
+            novas_linhas, fins, fim = [], [], pos_inicial
+            for linha_bruta in completo.splitlines(keepends=True):
+                fim += len(linha_bruta)
+                novas_linhas.append(linha_bruta.decode("utf-8", errors="replace"))
+                fins.append(fim)
+
             with lock:
                 relacao_pos_file[inode_number] = pos_inicial + len(completo)
             servico_do_evento = os.path.basename(os.path.dirname(evento))
-            pre_filtro(novas_linhas, regras, servico_do_evento)
+            pre_filtro(novas_linhas, regras, servico_do_evento, inode_number, fins)
 
     except Exception:
         log_from_logging.exception("falha no pre_filtro, servico=%s", os.path.basename(os.path.dirname(evento)))
@@ -180,10 +190,10 @@ def soma_mais_um(zera: bool):
     else:
         qtd+=1
 
-def update_batch(ultimas_linhas, servico_do_evento, regra):
+def update_batch(ultimas_linhas, servico_do_evento, regra, campos):
     """ Adiciona as informações a batch de logs """
     global batch_de_logs
-    batch_de_logs.update({qtd: [ultimas_linhas, servico_do_evento, regra]})
+    batch_de_logs.update({qtd: [ultimas_linhas, servico_do_evento, regra, campos]})
 
 def clear_batch():
     """ Limpa a batch de logs a nivel global """
@@ -199,7 +209,12 @@ def despacha_lote():
             envio_para_API(batch_de_logs)
             clear_batch()
             soma_mais_um(True)
-            escreve_ponteiro(relacao_pos_file)
+
+        # So chega aqui se o lote foi entregue ou salvo (uma falha levanta antes).
+        if posicoes_do_lote:
+            ponteiro_confirmado.update(posicoes_do_lote)
+            escreve_ponteiro(ponteiro_confirmado)
+            posicoes_do_lote.clear()
 
     except Exception as e:
         print(f"Depacha_lote, Error={e}")
@@ -207,7 +222,7 @@ def despacha_lote():
 def envia_sobrando():
     """ Despacha o lote incompleto quando o intervalo vence; chamado pelo observer """
     with lock:
-        if qtd and time.monotonic() - ultimo_envio >= INTERVALO_DE_ENVIO:
+        if (qtd or posicoes_do_lote) and time.monotonic() - ultimo_envio >= INTERVALO_DE_ENVIO:
             despacha_lote()
 
 def finaliza_envio():
@@ -215,7 +230,7 @@ def finaliza_envio():
     with lock:
         despacha_lote()
 
-def pre_filtro(ultimas_linhas, regras, servico_do_evento):
+def pre_filtro(ultimas_linhas, regras, servico_do_evento, inode=None, fins=None):
     """Classifica cada linha nova lida do log; o primeiro match (mais especifico) vence."""
     try:
         with lock:
@@ -224,15 +239,25 @@ def pre_filtro(ultimas_linhas, regras, servico_do_evento):
                 return
 
             if len(ultimas_linhas) >= 1:
-                for cada_linha in ultimas_linhas:
+                for indice, cada_linha in enumerate(ultimas_linhas):
                     linha = cada_linha.strip()
                     for regra in regras_do_servico:
                         if regra["padrao"].search(linha):
-                            update_batch(linha, servico_do_evento, regra["id"])
+                            campos = {}
+                            if regra["extracao"]:
+                                m = regra["extracao"].match(linha)
+                                if m:
+                                    campos = m.groupdict()
+                                else:
+                                    log_from_logging.warning("regra %s filtrou mas nao extraiu: %s", regra["id"], linha)
+                            update_batch(linha, servico_do_evento, regra["id"], campos)
                             soma_mais_um(False)
-                            if qtd >= TAMANHO_DO_LOTE:
-                                despacha_lote()
                             break
+                    # Linha processada, com ou sem match: entra na proxima confirmacao.
+                    if inode is not None:
+                        posicoes_do_lote[inode] = fins[indice]
+                    if qtd >= TAMANHO_DO_LOTE:
+                        despacha_lote()
 
     except Exception:
         log_from_logging.exception("falha no pre_filtro, servico=%s", servico_do_evento)
@@ -274,21 +299,18 @@ def salvar_logs(apifile_path,api_SS):
     print("rode [minicli -sta] para enviar para api quando estiver online")
 
 def envio_para_API(batch_de_logs):
-    """Envia o log classificado para o centralizador."""
-    time_stamp = datetime.now(timezone.utc).isoformat()
-    data = {"batch" : batch_de_logs}
-    payload_utf8, secret_key_utf8 =  (json.dumps(data).encode("utf8") + time_stamp.encode("utf8")), (secret_key.encode("utf8"))
-    assinatura = hmac.new(secret_key_utf8, payload_utf8, hashlib.sha256).hexdigest()
-    headers = {"TimeStamp":time_stamp ,"Signature": assinatura}
-
+    """Envia o log classificado para o centralizador (token JWT + HMAC, ver cliente_logrelay)."""
     try:
-        #response = requests.post(url, json=data, headers=headers, timeout=5)
-        response = session.post(url, json=data, headers=headers, timeout=5)
+        response = cliente.envia(batch_de_logs)
         if response.status_code == 200:
             return True
         else:
             print(f"Falha ao enviar, Status code: {response.status_code}")
             salvar_logs(apifile_path,api_SS)
+
+    except CredenciaisRecusadas:
+        print("O LogRelay recusou API_USER/API_PASSWORD, rode minicli -ac")
+        salvar_logs(apifile_path,api_SS)
 
     except requests.exceptions.ConnectionError as error:
         print(f"API fora do ar, error={error}")
