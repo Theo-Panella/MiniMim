@@ -247,7 +247,8 @@ def pre_filtro(ultimas_linhas, regras, servico_do_evento, inode=None, fins=None)
                             if regra["extracao"]:
                                 m = regra["extracao"].match(linha)
                                 if m:
-                                    campos = m.groupdict()
+                                    # Grupo opcional que nao casou vem como None
+                                    campos = {k: v for k, v in m.groupdict().items() if v is not None}
                                 else:
                                     log_from_logging.warning("regra %s filtrou mas nao extraiu: %s", regra["id"], linha)
                             update_batch(linha, servico_do_evento, regra["id"], campos)
