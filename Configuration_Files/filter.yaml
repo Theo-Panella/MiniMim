@@ -26,3 +26,88 @@ Apache:
     extracao: ^\[(?P<ts>[^\]]+)\] \[(?P<level>[^\]]+)\] jk2_init\(\) Can't find child
       (?P<pid>\d+) in scoreboard
     especificidade: 3
+OpenSSH:
+  BreakInAttempt:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: reverse mapping checking
+      getaddrinfo for \S+ \[[\d.]+\] failed - POSSIBLE BREAK-IN ATTEMPT!'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      reverse mapping checking getaddrinfo for (?P<rdns>\S+) \[(?P<ip>[\d.]+)\] failed'
+    especificidade: 5
+  TooManyAuthFailures:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Disconnecting: Too many authentication
+      failures for \S'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Disconnecting: Too many authentication failures for (?P<user>\S+)'
+    especificidade: 5
+  FailedPasswordInvalidUser:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Failed password for invalid
+      user  ?\S* from [\d.]+ port \d+ ssh2'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Failed password for invalid user  ?(?P<user>\S*) from (?P<ip>[\d.]+) port (?P<port>\d+)
+      ssh2'
+    especificidade: 4
+  FailedNoneInvalidUser:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Failed none for invalid user  ?\S*
+      from [\d.]+ port \d+ ssh2'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Failed none for invalid user  ?(?P<user>\S*) from (?P<ip>[\d.]+) port (?P<port>\d+)
+      ssh2'
+    especificidade: 4
+  RepeatedFailedPassword:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: message repeated \d+ times:
+      \[ Failed password for \S+ from [\d.]+ port \d+ ssh2\]'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      message repeated (?P<vezes>\d+) times: \[ Failed password for (?P<user>\S+)
+      from (?P<ip>[\d.]+) port (?P<port>\d+) ssh2\]'
+    especificidade: 4
+  FailedPassword:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Failed password for \S+ from
+      [\d.]+ port \d+ ssh2'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Failed password for (?P<user>\S+) from (?P<ip>[\d.]+) port (?P<port>\d+) ssh2'
+    especificidade: 3
+  PamMoreAuthFailures:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: PAM \d+ more authentication
+      failures?; '
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      PAM (?P<qtd>\d+) more authentication failures?; logname=\S* uid=\d+ euid=\d+
+      tty=\S* ruser=\S* rhost=(?P<rhost>\S*)(?:  user=(?P<user>\S+))?'
+    especificidade: 3
+  NoMoreAuthMethods:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: error: Received disconnect
+      from [\d.]+: 14: No more user authentication methods available\.'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      error: Received disconnect from (?P<ip>[\d.]+): 14: No more user authentication
+      methods available\.'
+    especificidade: 3
+  InvalidUser:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Invalid user  ?\S* from [\d.]+'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Invalid user  ?(?P<user>\S*) from (?P<ip>[\d.]+)'
+    especificidade: 2
+  PamAuthFailure:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: pam_unix\(sshd:auth\): authentication
+      failure; '
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      pam_unix\(sshd:auth\): authentication failure; logname=\S* uid=\d+ euid=\d+
+      tty=\S* ruser=\S* rhost=(?P<rhost>\S*)(?:  user=(?P<user>\S+))?'
+    especificidade: 2
+  NoIdentificationString:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Did not receive identification
+      string from [\d.]+'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Did not receive identification string from (?P<ip>[\d.]+)'
+    especificidade: 2
+  Accepted:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: Accepted \S+ for \S+ from
+      [\d.]+ port \d+ ssh2'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      Accepted (?P<metodo>\S+) for (?P<user>\S+) from (?P<ip>[\d.]+) port (?P<port>\d+)
+      ssh2'
+    especificidade: 1
+  Session:
+    padrao: '^[A-Z][a-z]{2} +\d+ [\d:]+ \S+ sshd\[\d+\]: pam_unix\(sshd:session\):
+      session [a-z]+ for user \S'
+    extracao: '^(?P<ts>[A-Z][a-z]{2} +\d+ [\d:]+) (?P<host>\S+) sshd\[(?P<pid>\d+)\]:
+      pam_unix\(sshd:session\): session (?P<acao>[a-z]+) for user (?P<user>\S+)'
+    especificidade: 1
